@@ -10,7 +10,7 @@ jobs:
     name: Format (clang-format)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - name: Check formatting
         working-directory: ble_ota
@@ -23,7 +23,7 @@ jobs:
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Scan the history
@@ -43,7 +43,7 @@ jobs:
       # Findings on main when the job was added. Lower it when you fix some.
       MAX_WARNINGS: 6
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Run idf.py clang-check
         shell: bash
         working-directory: ble_ota/examples/minimal
@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: espressif/idf:v6.1
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - name: Install the ESP-IDF CI requirements
         shell: bash
@@ -93,12 +93,12 @@ jobs:
           . $IDF_PATH/export.sh
           uvx gcovr==8.7 --gcov-executable riscv32-esp-elf-gcov --filter src/ --print-summary \
             --markdown-summary "$GITHUB_STEP_SUMMARY" --html-details test_apps/build/coverage/ test_apps
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: unit-test-report
           path: ble_ota/report.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: ble_ota/test_apps/build/coverage/
@@ -113,7 +113,7 @@ jobs:
         target: [esp32c6, esp32s31]
         idf: [v6.1]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ matrix.idf }}
