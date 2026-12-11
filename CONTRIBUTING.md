@@ -163,6 +163,12 @@ idf-ci build run -p test_apps -t esp32c6 -m generic && pytest -m generic --targe
    the type of change, how it was tested and the checklist.
 3. The maintainer reviews it and you address the feedback. It is merged once CI is green.
 
+## Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens one pull request a month with the GitHub Actions updates,
+reviewed and merged like any other. The tools pinned in `ci.yml` (clang-format, gcovr, gitleaks and its
+checksum) are bumped by hand.
+
 ## Releases
 
 Releases are made by the maintainer:
