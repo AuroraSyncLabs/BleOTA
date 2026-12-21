@@ -1309,6 +1309,9 @@ static int esp_ble_ota_gap_event(struct ble_gap_event *event, __attribute__((unu
     case BLE_GAP_EVENT_PASSKEY_ACTION:
         ESP_LOGI(TAG, "PASSKEY_ACTION_EVENT started \n");
         return 0;
+
+    default:
+        break;
     }
 
     return 0;
