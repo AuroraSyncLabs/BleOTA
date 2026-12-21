@@ -653,7 +653,10 @@ static int ble_ota_start_write_chr(const struct os_mbuf *om)
 }
 
 #if !CONFIG_BLE_OTA_EXTERNAL_HOST
-static void gatt_svr_register_cb(struct ble_gatt_register_ctxt *ctxt, void *arg)
+static void gatt_svr_register_cb(
+    struct ble_gatt_register_ctxt *ctxt,
+    __attribute__((unused)) void *arg
+)
 {
     char buf[BLE_UUID_STR_LEN];
 
@@ -705,10 +708,10 @@ static int ble_ota_recv_fw_write(const struct os_mbuf *om)
 }
 
 static int ble_ota_gatt_handler(
-    uint16_t conn_handle,
+    __attribute__((unused)) uint16_t conn_handle,
     uint16_t attr_handle,
     struct ble_gatt_access_ctxt *ctxt,
-    void *arg
+    __attribute__((unused)) void *arg
 )
 {
     esp_ble_ota_char_t ota_char;
@@ -1197,7 +1200,7 @@ static void esp_ble_ota_advertise(void)
  *                                  of the return code is specific to the
  *                                  particular GAP event being signalled.
  */
-static int esp_ble_ota_gap_event(struct ble_gap_event *event, void *arg)
+static int esp_ble_ota_gap_event(struct ble_gap_event *event, __attribute__((unused)) void *arg)
 {
     struct ble_gap_conn_desc desc;
     int rc;
@@ -1361,7 +1364,7 @@ static void esp_ble_ota_on_sync(void)
 #endif
 }
 
-void esp_ble_ota_host_task(void *param)
+void esp_ble_ota_host_task(__attribute__((unused)) void *param)
 {
     ESP_LOGI(TAG, "BLE Host Task Started");
     /* This function will return only when nimble_port_stop() is executed */
