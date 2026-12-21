@@ -41,7 +41,7 @@ jobs:
     env:
       IDF_TOOLCHAIN: clang
       # Findings on main when the job was added. Lower it when you fix some.
-      MAX_WARNINGS: 6
+      MAX_WARNINGS: 2
     steps:
       - uses: actions/checkout@v7
       - name: Run idf.py clang-check
