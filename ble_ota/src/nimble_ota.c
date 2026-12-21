@@ -1158,7 +1158,8 @@ static void esp_ble_ota_advertise(void)
 
     name = ble_svc_gap_device_name();
     fields.name = (const uint8_t *)name;
-    fields.name_len = strlen(name);
+    /* The GAP service keeps the name NUL-terminated within its maximum length. */
+    fields.name_len = (uint8_t)strnlen(name, MYNEWT_VAL(BLE_SVC_GAP_DEVICE_NAME_MAX_LENGTH));
     fields.name_is_complete = 1;
 
     fields.uuids16 = (ble_uuid16_t[]){BLE_UUID16_INIT(GATT_SVR_SVC_ALERT_UUID)};
