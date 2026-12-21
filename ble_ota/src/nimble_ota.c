@@ -143,7 +143,7 @@ static esp_ble_ota_char_t find_ota_char_and_desr_by_handle(uint16_t handle);
 static int esp_ble_ota_notification_data(
     uint16_t conn_handle,
     uint16_t attr_handle,
-    uint8_t cmd_ack[],
+    const uint8_t cmd_ack[],
     esp_ble_ota_char_t ota_char
 );
 
@@ -568,7 +568,7 @@ static void ble_ota_stop_cmd(esp_ble_ota_char_t ota_char)
     ble_ota_cmd_ack(0x02, 0x00, ota_char);
 }
 
-static int ble_ota_start_write_chr(struct os_mbuf *om)
+static int ble_ota_start_write_chr(const struct os_mbuf *om)
 {
     uint8_t cmd[CMD_LENGTH];
 
@@ -819,7 +819,7 @@ static esp_ble_ota_char_t find_ota_char_and_desr_by_handle(uint16_t handle)
 static int esp_ble_ota_notification_data(
     uint16_t conn_handle,
     uint16_t attr_handle,
-    uint8_t cmd_ack[],
+    const uint8_t cmd_ack[],
     esp_ble_ota_char_t ota_char
 )
 {
@@ -1045,7 +1045,7 @@ static void print_addr(const void *addr)
 /**
  * Logs information about a connection to the console.
  */
-static void esp_ble_ota_print_conn_desc(struct ble_gap_conn_desc *desc)
+static void esp_ble_ota_print_conn_desc(const struct ble_gap_conn_desc *desc)
 {
     ESP_LOGI(
         TAG, "handle=%d our_ota_addr_type=%d our_ota_addr=", desc->conn_handle,
@@ -1154,7 +1154,7 @@ static void esp_ble_ota_advertise(void)
     fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
 
     name = ble_svc_gap_device_name();
-    fields.name = (uint8_t *)name;
+    fields.name = (const uint8_t *)name;
     fields.name_len = strlen(name);
     fields.name_is_complete = 1;
 
