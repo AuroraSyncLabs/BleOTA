@@ -1357,9 +1357,12 @@ static void esp_ble_ota_on_sync(void)
     /* Printing ADDR */
     uint8_t addr_val[6] = {0};
     rc = ble_hs_id_copy_addr(own_addr_type, addr_val, NULL);
-
-    ESP_LOGI(TAG, "Device Address: ");
-    print_addr(addr_val);
+    if (rc == 0) {
+        ESP_LOGI(TAG, "Device Address: ");
+        print_addr(addr_val);
+    } else {
+        ESP_LOGW(TAG, "error reading the device address; rc=%d", rc);
+    }
     /* Begin advertising. */
 #if CONFIG_EXAMPLE_EXTENDED_ADV
     esp_ble_ota_ext_advertise();
