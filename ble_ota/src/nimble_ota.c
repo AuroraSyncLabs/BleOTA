@@ -217,6 +217,14 @@ static void ble_ota_abort_transfer(void)
         ota_abort_cb();
 }
 
+/* Empty the sector buffer. */
+static void ble_ota_sector_clear(void)
+{
+    fw_buf_offset = 0;
+    if (fw_buf)
+        memset(fw_buf, 0x0, SECTOR_SIZE);
+}
+
 /* Drop the sector being received and ask the peer to send it again from its first packet. */
 static void ble_ota_sector_resend(uint16_t recv_sector)
 {
@@ -227,9 +235,7 @@ static void ble_ota_sector_resend(uint16_t recv_sector)
     cmd_ack[18] = crc16 & 0xff;
     cmd_ack[19] = (crc16 & 0xff00) >> 8;
     cur_packet = 0;
-    fw_buf_offset = 0;
-    if (fw_buf)
-        memset(fw_buf, 0x0, SECTOR_SIZE);
+    ble_ota_sector_clear();
     sector_sequence_error = false;
     esp_ble_ota_notification_data(
         connection_handle, attribute_handle, cmd_ack,
@@ -246,9 +252,7 @@ static void ble_ota_sector_abort(uint16_t recv_sector)
     cmd_ack[18] = crc16 & 0xff;
     cmd_ack[19] = (crc16 & 0xff00) >> 8;
     cur_packet = 0;
-    fw_buf_offset = 0;
-    if (fw_buf)
-        memset(fw_buf, 0x0, SECTOR_SIZE);
+    ble_ota_sector_clear();
     sector_sequence_error = false;
     ble_ota_abort_transfer();
     esp_ble_ota_notification_data(
@@ -257,30 +261,11 @@ static void ble_ota_sector_abort(uint16_t recv_sector)
     );
 }
 
-static esp_err_t esp_ble_ota_write_chr(struct os_mbuf *om)
+/* Check the sector and packet indexes of a firmware packet. */
+static esp_err_t ble_ota_check_sequence(uint16_t recv_sector, uint8_t recv_packet)
 {
-    esp_ble_ota_char_t ota_char = find_ota_char_and_desr_by_handle(attribute_handle);
-
-    uint16_t mbuf_len = os_mbuf_len(om);
-    if (mbuf_len < 3) {
-        ESP_LOGW(TAG, "%s: mbuf too short (%u)", __func__, mbuf_len);
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    uint8_t cmd_ack[CMD_ACK_LENGTH] = {0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-    uint16_t crc16;
-    /* The value can start in any mbuf of the chain: never read om_data directly. */
-    uint8_t hdr[3];
-
-    os_mbuf_copydata(om, 0, sizeof(hdr), hdr);
-    uint16_t recv_sector = hdr[0] | (hdr[1] << 8);
-    uint8_t recv_packet = hdr[2];
-
     if (recv_sector != cur_sector) {
-        if (recv_sector == 0xffff) {
-            ESP_LOGD(TAG, "Last sector");
-        } else {
+        if (recv_sector != 0xffff) {
             ESP_LOGE(
                 TAG, "%s - sector index error, cur: %" PRIu32 ", recv: %u", __func__, cur_sector,
                 recv_sector
@@ -288,179 +273,175 @@ static esp_err_t esp_ble_ota_write_chr(struct os_mbuf *om)
             ble_ota_sector_resend(recv_sector);
             return ESP_ERR_INVALID_STATE;
         }
+        ESP_LOGD(TAG, "Last sector");
     }
 
-    if (recv_packet != (uint8_t)cur_packet) {
-        if (recv_packet == 0xff) {
-            if (sector_sequence_error) {
-                ESP_LOGE(
-                    TAG,
-                    "%s: sector EOF after packet sequence error, NACK "
-                    "sector %" PRIu32,
-                    __func__, cur_sector
-                );
-                ble_ota_sector_resend(recv_sector);
-                return ESP_ERR_INVALID_STATE;
-            }
-            ESP_LOGD(TAG, "last packet");
-            goto write_ota_data;
-        } else {
-            ESP_LOGE(
-                TAG, "%s - packet index error, cur: %" PRIu32 ", recv: %u", __func__, cur_packet,
-                (unsigned int)recv_packet
-            );
-            sector_sequence_error = true;
-            cur_packet = 0;
-            fw_buf_offset = 0;
-            if (fw_buf)
-                memset(fw_buf, 0x0, SECTOR_SIZE);
-            return ESP_ERR_INVALID_STATE;
-        }
-    }
-
-write_ota_data:
-    if (recv_packet != 0xff)
-        sector_sequence_error = false;
-#ifdef CONFIG_PRE_ENC_OTA
-    {
-        size_t copy_len = (size_t)mbuf_len - 3;
-
-        if (recv_packet == 0xff) {
-            if (copy_len < SECTOR_END_ID) {
-                ESP_LOGE(TAG, "%s: last packet too short", __func__);
-                fw_buf_offset = 0;
-                if (fw_buf)
-                    memset(fw_buf, 0x0, SECTOR_SIZE);
-                return ESP_ERR_INVALID_SIZE;
-            }
-            copy_len -= SECTOR_END_ID;
-        }
-        if (fw_buf == NULL) {
-            ESP_LOGW(TAG, "%s: fw_buf not allocated", __func__);
-            return ESP_ERR_INVALID_STATE;
-        }
-        if (fw_buf_offset + copy_len > SECTOR_SIZE) {
-            ESP_LOGE(TAG, "%s: sector ciphertext overflow", __func__);
-            fw_buf_offset = 0;
-            memset(fw_buf, 0x0, SECTOR_SIZE);
-            return ESP_ERR_INVALID_SIZE;
-        }
-        if (copy_len > 0) {
-            if (os_mbuf_copydata(om, 3, copy_len, fw_buf + fw_buf_offset) != 0) {
-                ESP_LOGE(TAG, "%s: copydata failed", __func__);
-                fw_buf_offset = 0;
-                memset(fw_buf, 0x0, SECTOR_SIZE);
-                return ESP_FAIL;
-            }
-            fw_buf_offset += copy_len;
-        }
-        ESP_LOGD(
-            TAG, "DEBUG: Sector:%" PRIu32 ", cipher accum:%" PRIu32 ", +pkt:%u", cur_sector,
-            fw_buf_offset, (unsigned int)copy_len
+    if (recv_packet == (uint8_t)cur_packet)
+        return ESP_OK;
+    if (recv_packet != 0xff) {
+        ESP_LOGE(
+            TAG, "%s - packet index error, cur: %" PRIu32 ", recv: %u", __func__, cur_packet,
+            (unsigned int)recv_packet
         );
-    }
-#else
-    {
-        size_t copy_len = (size_t)mbuf_len - 3;
-
-        if (recv_packet == 0xff) {
-            if (copy_len < SECTOR_END_ID) {
-                ESP_LOGE(TAG, "%s: last packet too short", __func__);
-                fw_buf_offset = 0;
-                if (fw_buf)
-                    memset(fw_buf, 0x0, SECTOR_SIZE);
-                return ESP_ERR_INVALID_SIZE;
-            }
-            copy_len -= SECTOR_END_ID;
-        }
-        if (fw_buf == NULL)
-            return ESP_ERR_INVALID_STATE;
-        if (fw_buf_offset + copy_len > SECTOR_SIZE) {
-            ESP_LOGE(TAG, "%s: sector longer than %d bytes", __func__, SECTOR_SIZE);
-            fw_buf_offset = 0;
-            memset(fw_buf, 0x0, SECTOR_SIZE);
-            return ESP_ERR_INVALID_SIZE;
-        }
-        if (copy_len > 0) {
-            if (os_mbuf_copydata(om, 3, copy_len, fw_buf + fw_buf_offset) != 0) {
-                ESP_LOGE(TAG, "%s: copydata failed", __func__);
-                fw_buf_offset = 0;
-                memset(fw_buf, 0x0, SECTOR_SIZE);
-                return ESP_FAIL;
-            }
-            fw_buf_offset += copy_len;
-        }
-        ESP_LOGD(
-            TAG, "DEBUG: Sector:%" PRIu32 ", total length:%" PRIu32 ", length:%u", cur_sector,
-            fw_buf_offset, (unsigned int)copy_len
-        );
-    }
-#endif
-    if (recv_packet == 0xff) {
-        uint8_t sector_crc[SECTOR_END_ID];
-
-        os_mbuf_copydata(om, mbuf_len - SECTOR_END_ID, SECTOR_END_ID, sector_crc);
-        if (crc16_ccitt(fw_buf, (int)fw_buf_offset) != (sector_crc[0] | (sector_crc[1] << 8))) {
-            ESP_LOGE(TAG, "%s: sector %" PRIu32 " CRC error", __func__, cur_sector);
-            ble_ota_sector_resend(recv_sector);
-            return ESP_ERR_INVALID_CRC;
-        }
-#ifdef CONFIG_PRE_ENC_OTA
-        esp_err_t derr = ble_ota_pre_enc_flush_sector(fw_buf, fw_buf_offset);
-        if (derr != ESP_OK) {
-            /* Resending cannot help: tell the peer to stop the transfer. */
-            ESP_LOGE(
-                TAG, "%s: sector %" PRIu32 " not decrypted or not stored (%s), aborting", __func__,
-                cur_sector, esp_err_to_name(derr)
-            );
-            ble_ota_sector_abort(recv_sector);
-            return derr;
-        }
-#else
-        if ((uint64_t)ota_recv_len + fw_buf_offset > ota_total_len) {
-            ESP_LOGE(
-                TAG, "%s: sector %" PRIu32 " beyond the announced length, aborting", __func__,
-                cur_sector
-            );
-            ble_ota_sector_abort(recv_sector);
-            return ESP_ERR_INVALID_SIZE;
-        }
-        esp_err_t ferr = esp_ble_ota_recv_fw_handler(fw_buf, fw_buf_offset);
-        if (ferr != ESP_OK) {
-            /* The application could not store the sector: ask for it again. */
-            ESP_LOGW(
-                TAG, "%s: sector %" PRIu32 " refused: %s", __func__, cur_sector,
-                esp_err_to_name(ferr)
-            );
-            ble_ota_sector_resend(recv_sector);
-            return ferr;
-        }
-        ota_recv_len += fw_buf_offset;
-#endif
+        sector_sequence_error = true;
         cur_packet = 0;
-        cur_sector++;
-        ESP_LOGD(TAG, "DEBUG: recv %" PRIu32 " sector", cur_sector);
-        goto sector_end;
-    } else {
-        ESP_LOGD(TAG, "DEBUG: wait next packet");
-        cur_packet++;
+        ble_ota_sector_clear();
+        return ESP_ERR_INVALID_STATE;
     }
+    if (sector_sequence_error) {
+        ESP_LOGE(
+            TAG,
+            "%s: sector EOF after packet sequence error, NACK "
+            "sector %" PRIu32,
+            __func__, cur_sector
+        );
+        ble_ota_sector_resend(recv_sector);
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_LOGD(TAG, "last packet");
     return ESP_OK;
+}
 
-sector_end:
-    fw_buf_offset = 0;
-    memset(fw_buf, 0x0, SECTOR_SIZE);
-    sector_sequence_error = false;
+/* Append the firmware bytes of a packet (ciphertext under CONFIG_PRE_ENC_OTA) to the sector. */
+static esp_err_t ble_ota_sector_append(const struct os_mbuf *om, uint16_t mbuf_len, bool last)
+{
+    size_t copy_len = (size_t)mbuf_len - 3;
 
-    cmd_ack[0] = recv_sector & 0xff;
-    cmd_ack[1] = recv_sector >> 8;
-    cmd_ack[2] = 0x00; // success
-    cmd_ack[3] = 0x00;
-    crc16 = crc16_ccitt(cmd_ack, 18);
+    if (last) {
+        if (copy_len < SECTOR_END_ID) {
+            ESP_LOGE(TAG, "%s: last packet too short", __func__);
+            ble_ota_sector_clear();
+            return ESP_ERR_INVALID_SIZE;
+        }
+        copy_len -= SECTOR_END_ID;
+    }
+    if (fw_buf == NULL) {
+        ESP_LOGW(TAG, "%s: fw_buf not allocated", __func__);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (fw_buf_offset + copy_len > SECTOR_SIZE) {
+        ESP_LOGE(TAG, "%s: sector longer than %d bytes", __func__, SECTOR_SIZE);
+        ble_ota_sector_clear();
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (copy_len > 0 && os_mbuf_copydata(om, 3, (int)copy_len, fw_buf + fw_buf_offset) != 0) {
+        ESP_LOGE(TAG, "%s: copydata failed", __func__);
+        ble_ota_sector_clear();
+        return ESP_FAIL;
+    }
+    fw_buf_offset += copy_len;
+    ESP_LOGD(
+        TAG, "DEBUG: Sector:%" PRIu32 ", total length:%" PRIu32 ", length:%u", cur_sector,
+        fw_buf_offset, (unsigned int)copy_len
+    );
+    return ESP_OK;
+}
+
+/* Check the CRC of the received sector, then hand the sector to the application. */
+static esp_err_t ble_ota_sector_store(
+    const struct os_mbuf *om,
+    uint16_t mbuf_len,
+    uint16_t recv_sector
+)
+{
+    uint8_t sector_crc[SECTOR_END_ID];
+
+    os_mbuf_copydata(om, mbuf_len - SECTOR_END_ID, SECTOR_END_ID, sector_crc);
+    if (crc16_ccitt(fw_buf, (int)fw_buf_offset) != (sector_crc[0] | (sector_crc[1] << 8))) {
+        ESP_LOGE(TAG, "%s: sector %" PRIu32 " CRC error", __func__, cur_sector);
+        ble_ota_sector_resend(recv_sector);
+        return ESP_ERR_INVALID_CRC;
+    }
+#ifdef CONFIG_PRE_ENC_OTA
+    esp_err_t derr = ble_ota_pre_enc_flush_sector(fw_buf, fw_buf_offset);
+    if (derr != ESP_OK) {
+        /* Resending cannot help: tell the peer to stop the transfer. */
+        ESP_LOGE(
+            TAG, "%s: sector %" PRIu32 " not decrypted or not stored (%s), aborting", __func__,
+            cur_sector, esp_err_to_name(derr)
+        );
+        ble_ota_sector_abort(recv_sector);
+        return derr;
+    }
+#else
+    if ((uint64_t)ota_recv_len + fw_buf_offset > ota_total_len) {
+        ESP_LOGE(
+            TAG, "%s: sector %" PRIu32 " beyond the announced length, aborting", __func__,
+            cur_sector
+        );
+        ble_ota_sector_abort(recv_sector);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    esp_err_t ferr = esp_ble_ota_recv_fw_handler(fw_buf, fw_buf_offset);
+    if (ferr != ESP_OK) {
+        /* The application could not store the sector: ask for it again. */
+        ESP_LOGW(
+            TAG, "%s: sector %" PRIu32 " refused: %s", __func__, cur_sector, esp_err_to_name(ferr)
+        );
+        ble_ota_sector_resend(recv_sector);
+        return ferr;
+    }
+    ota_recv_len += fw_buf_offset;
+#endif
+    return ESP_OK;
+}
+
+/* Move to the next sector and ack the stored one. */
+static void ble_ota_sector_done(uint16_t recv_sector)
+{
+    uint8_t cmd_ack[CMD_ACK_LENGTH] = {recv_sector & 0xff, recv_sector >> 8, 0x00 /* success */};
+    uint16_t crc16 = crc16_ccitt(cmd_ack, 18);
+
     cmd_ack[18] = crc16 & 0xff;
     cmd_ack[19] = (crc16 & 0xff00) >> 8;
+    cur_packet = 0;
+    cur_sector++;
+    ESP_LOGD(TAG, "DEBUG: recv %" PRIu32 " sector", cur_sector);
+    ble_ota_sector_clear();
+    sector_sequence_error = false;
     counter = true;
-    esp_ble_ota_notification_data(connection_handle, attribute_handle, cmd_ack, ota_char);
+    esp_ble_ota_notification_data(
+        connection_handle, attribute_handle, cmd_ack,
+        find_ota_char_and_desr_by_handle(attribute_handle)
+    );
+}
+
+static esp_err_t esp_ble_ota_write_chr(const struct os_mbuf *om)
+{
+    uint16_t mbuf_len = os_mbuf_len(om);
+    if (mbuf_len < 3) {
+        ESP_LOGW(TAG, "%s: mbuf too short (%u)", __func__, mbuf_len);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    /* The value can start in any mbuf of the chain: never read om_data directly. */
+    uint8_t hdr[3];
+    esp_err_t err;
+
+    os_mbuf_copydata(om, 0, sizeof(hdr), hdr);
+    uint16_t recv_sector = (uint16_t)(hdr[0] | (hdr[1] << 8));
+    uint8_t recv_packet = hdr[2];
+    bool last_packet = recv_packet == 0xff;
+
+    err = ble_ota_check_sequence(recv_sector, recv_packet);
+    if (err != ESP_OK)
+        return err;
+    if (!last_packet)
+        sector_sequence_error = false;
+
+    err = ble_ota_sector_append(om, mbuf_len, last_packet);
+    if (err != ESP_OK)
+        return err;
+    if (!last_packet) {
+        ESP_LOGD(TAG, "DEBUG: wait next packet");
+        cur_packet++;
+        return ESP_OK;
+    }
+
+    err = ble_ota_sector_store(om, mbuf_len, recv_sector);
+    if (err != ESP_OK)
+        return err;
+    ble_ota_sector_done(recv_sector);
     return ESP_OK;
 }
 
