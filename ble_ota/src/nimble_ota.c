@@ -690,6 +690,21 @@ static void gatt_svr_register_cb(struct ble_gatt_register_ctxt *ctxt, void *arg)
 }
 #endif
 
+static int ble_ota_recv_fw_write(const struct os_mbuf *om)
+{
+    if (!start_ota) {
+        ESP_LOGE(TAG, "%s -  don't receive the start cmd", __func__);
+        return 0;
+    }
+
+    esp_err_t werr = esp_ble_ota_write_chr(om);
+    if (werr != ESP_OK) {
+        ESP_LOGE(TAG, "%s: firmware write failed: %s", __func__, esp_err_to_name(werr));
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    return 0;
+}
+
 static int ble_ota_gatt_handler(
     uint16_t conn_handle,
     uint16_t attr_handle,
@@ -712,19 +727,10 @@ static int ble_ota_gatt_handler(
         ota_char = find_ota_char_and_desr_by_handle(attr_handle);
         ESP_LOGD(TAG, "client write; len = %d", os_mbuf_len(ctxt->om));
 
-        if (ota_char == RECV_FW_CHAR) {
-            if (start_ota) {
-                esp_err_t werr = esp_ble_ota_write_chr(ctxt->om);
-                if (werr != ESP_OK) {
-                    ESP_LOGE(TAG, "%s: firmware write failed: %s", __func__, esp_err_to_name(werr));
-                    return BLE_ATT_ERR_UNLIKELY;
-                }
-            } else {
-                ESP_LOGE(TAG, "%s -  don't receive the start cmd", __func__);
-            }
-        } else if (ota_char == CMD_CHAR) {
+        if (ota_char == RECV_FW_CHAR)
+            return ble_ota_recv_fw_write(ctxt->om);
+        if (ota_char == CMD_CHAR)
             return ble_ota_start_write_chr(ctxt->om);
-        }
         break;
 
     default:
