@@ -448,16 +448,15 @@ static esp_err_t esp_ble_ota_write_chr(const struct os_mbuf *om)
 static uint16_t crc16_ccitt(const unsigned char *buf, int len)
 {
     uint16_t crc16 = 0;
-    int32_t i;
 
     while (len--) {
         crc16 ^= *buf++ << 8;
 
-        for (i = 0; i < 8; i++)
+        for (int i = 0; i < 8; i++)
             if (crc16 & 0x8000)
-                crc16 = (crc16 << 1) ^ 0x1021;
+                crc16 = (uint16_t)((crc16 << 1) ^ 0x1021);
             else
-                crc16 = crc16 << 1;
+                crc16 = (uint16_t)(crc16 << 1);
     }
 
     return crc16;
